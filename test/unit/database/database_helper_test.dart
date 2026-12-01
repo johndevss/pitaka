@@ -40,6 +40,7 @@ void main() {
       final tableNames = tables.map((t) => t['name'] as String).toSet();
 
       expect(tableNames, contains('institutions'));
+      expect(tableNames, contains('account_groups'));
       expect(tableNames, contains('accounts'));
       expect(tableNames, contains('account_interest_configs'));
       expect(tableNames, contains('categories'));
@@ -56,6 +57,19 @@ void main() {
       expect(institutions.any((i) => i['id'] == 'seabank'), isFalse);
       expect(institutions.any((i) => i['id'] == 'gotyme'), isTrue);
       expect(institutions.any((i) => i['id'] == 'gcash'), isTrue);
+    });
+
+    test('seeds default account groups with Wallets as the default', () async {
+      final groups = await db.query('account_groups', orderBy: 'id ASC');
+
+      expect(groups.map((group) => group['name']), [
+        'Wallets',
+        'Bank Accounts',
+        'Credit Cards',
+        'Other',
+      ]);
+      expect(groups.where((group) => group['is_default'] == 1), hasLength(1));
+      expect(groups.first['is_default'], 1);
     });
 
     test('seeds default categories including system Interest Income', () async {
@@ -127,6 +141,72 @@ void main() {
   });
 
   group('DatabaseHelper Migration Tests', () {
+    test(
+      'v3 migration seeds groups and assigns every legacy account',
+      () async {
+        final legacyDb = await databaseFactory.openDatabase(
+          inMemoryDatabasePath,
+          options: OpenDatabaseOptions(
+            version: 3,
+            singleInstance: false,
+            onConfigure: (db) async {
+              await db.execute('PRAGMA foreign_keys = ON');
+            },
+            onCreate: (db, version) async {
+              await db.execute('''
+              CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_type TEXT,
+                type TEXT
+              )
+            ''');
+              for (final type in [
+                'e-wallet',
+                'cash',
+                'bank',
+                'credit',
+                'investment',
+                'unrecognized',
+              ]) {
+                await db.insert('accounts', {'account_type': type});
+              }
+              await db.insert('accounts', {'account_type': '', 'type': 'cash'});
+              await db.insert('accounts', {'account_type': '', 'type': null});
+            },
+          ),
+        );
+
+        try {
+          await DatabaseHelper.onUpgrade(legacyDb, 3, 4);
+          final rows = await legacyDb.rawQuery('''
+          SELECT a.account_type, g.name AS group_name
+          FROM accounts a
+          JOIN account_groups g ON a.group_id = g.id
+          ORDER BY a.id
+        ''');
+
+          expect(rows, hasLength(8));
+          expect(rows[0]['group_name'], 'Wallets');
+          expect(rows[1]['group_name'], 'Wallets');
+          expect(rows[2]['group_name'], 'Bank Accounts');
+          expect(rows[3]['group_name'], 'Credit Cards');
+          expect(rows[4]['group_name'], 'Other');
+          expect(rows[5]['group_name'], 'Other');
+          expect(rows[6]['group_name'], 'Wallets');
+          expect(rows[7]['group_name'], 'Other');
+          expect(
+            (await legacyDb.query(
+              'account_groups',
+              where: 'is_default = 1',
+            )).single['name'],
+            'Wallets',
+          );
+        } finally {
+          await legacyDb.close();
+        }
+      },
+    );
+
     test('v1 migration rebrands SeaBank accounts as MariBank', () async {
       await db.insert('institutions', {
         'id': 'seabank',

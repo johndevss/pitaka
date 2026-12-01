@@ -3,6 +3,7 @@
 class Account {
   final int? id;
   final String? name;
+  final int? groupId;
   final String? institutionId;
   final String accountType; // 'bank', 'e-wallet', 'cash', 'credit'
   final double initialBalance;
@@ -24,6 +25,7 @@ class Account {
   Account({
     this.id,
     this.name,
+    this.groupId,
     this.institutionId,
     String accountType = 'e-wallet',
     double initialBalance = 0.0,
@@ -64,6 +66,7 @@ class Account {
     return {
       'id': id,
       'name': name,
+      'group_id': groupId,
       'institution_id': institutionId,
       'account_type': accountType,
       'type': accountType,
@@ -93,6 +96,7 @@ class Account {
     return Account(
       id: map['id'] as int?,
       name: map['name'] as String?,
+      groupId: (map['group_id'] as num?)?.toInt(),
       institutionId: map['institution_id'] as String?,
       accountType: rawAccountType,
       initialBalance: rawInitial,
@@ -139,6 +143,7 @@ class Account {
   Account copyWith({
     int? id,
     String? name,
+    int? groupId,
     String? institutionId,
     String? accountType,
     double? initialBalance,
@@ -160,6 +165,7 @@ class Account {
     return Account(
       id: id ?? this.id,
       name: name ?? this.name,
+      groupId: groupId ?? this.groupId,
       institutionId: institutionId ?? this.institutionId,
       accountType: accountType ?? type ?? this.accountType,
       initialBalance: initialBalance ?? this.initialBalance,

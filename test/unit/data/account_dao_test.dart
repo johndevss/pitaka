@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pitaka/features/account/data/account_dao.dart';
+import 'package:pitaka/features/account/data/account_group_dao.dart';
 import 'package:pitaka/core/database/database_helper.dart';
 import 'package:pitaka/features/transaction/data/transaction_dao.dart';
 import 'package:pitaka/features/account/models/account.dart';
@@ -48,8 +49,37 @@ void main() {
     expect(result, isNotNull);
     expect(result!.name, equals('Test GCash'));
     expect(result.balance, equals(1000.0));
+    expect(result.groupId, isNotNull);
   });
 
+  test('account can be assigned to a user-created group', () async {
+    final groupDao = AccountGroupDao();
+    final groupId = await groupDao.createGroup('DAO Test Group');
+
+    final accountId = await dao.insertAccount(
+      buildAccount().copyWith(groupId: groupId),
+    );
+    final result = await dao.getAccountById(accountId);
+
+    expect(result!.groupId, groupId);
+  });
+
+  test(
+    'account without a selected group uses the configured default',
+    () async {
+      final groupDao = AccountGroupDao();
+      final groups = await groupDao.getAllGroups();
+      final originalDefault = groups.firstWhere((group) => group.isDefault);
+      final chosenDefault = await groupDao.createGroup('Fallback Test Group');
+      await groupDao.setDefaultGroup(chosenDefault);
+
+      final accountId = await dao.insertAccount(buildAccount());
+      final account = await dao.getAccountById(accountId);
+
+      expect(account!.groupId, chosenDefault);
+      await groupDao.setDefaultGroup(originalDefault.id!);
+    },
+  );
   test('getAllAccounts returns accounts ordered by created_at DESC', () async {
     await dao.insertAccount(
       buildAccount(name: 'Older').copyWith(createdAt: DateTime(2026, 1, 1)),

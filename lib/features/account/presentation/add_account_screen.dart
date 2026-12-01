@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logger/logger.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/account/controllers/account_group_providers.dart';
 import 'package:pitaka/features/account/models/account.dart';
 import 'package:pitaka/features/account/models/account_interest_config.dart';
 import 'package:pitaka/features/account/data/institutions.dart';
@@ -35,6 +36,7 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen>
 
   late TabController _tabController;
   Institution? _selectedInstitution;
+  int? _selectedGroupId;
   bool _showProviderError = false;
 
   bool _hasInterest = false;
@@ -119,6 +121,7 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen>
 
     final newAccount = Account(
       name: _nameController.text.trim(),
+      groupId: _selectedGroupId,
       institutionId: _selectedInstitution?.id,
       accountType: accountType,
       initialBalance: double.parse(_balanceController.text),
@@ -170,6 +173,7 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen>
   @override
   Widget build(BuildContext context) {
     final filteredInstitutions = _getFilteredInstitutions();
+    final groupsAsync = ref.watch(accountGroupsProvider);
     final currentCurrency = _selectedInstitution?.currency ?? 'PHP';
 
     return Scaffold(
@@ -357,6 +361,42 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen>
                   hintText: 'e.g. Savings, My Wallet',
                   border: OutlineInputBorder(),
                 ),
+              ),
+              const SizedBox(height: 16),
+
+              groupsAsync.when(
+                data: (groups) {
+                  if (groups.isEmpty) return const SizedBox.shrink();
+                  final defaultGroupId = groups
+                      .firstWhere(
+                        (group) => group.isDefault,
+                        orElse: () => groups.first,
+                      )
+                      .id;
+                  return DropdownButtonFormField<int>(
+                    initialValue: _selectedGroupId ?? defaultGroupId,
+                    decoration: const InputDecoration(
+                      labelText: 'Account group',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: groups
+                        .map(
+                          (group) => DropdownMenuItem<int>(
+                            value: group.id,
+                            child: Text(
+                              group.isDefault
+                                  ? '${group.name} (default)'
+                                  : group.name,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (groupId) =>
+                        setState(() => _selectedGroupId = groupId),
+                  );
+                },
+                loading: () => const LinearProgressIndicator(),
+                error: (error, _) => Text('Could not load groups: $error'),
               ),
               const SizedBox(height: 16),
 

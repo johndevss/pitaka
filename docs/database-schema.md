@@ -1,6 +1,6 @@
 # Database Architecture & Schema
 
-Pitaka uses an embedded SQLite database (`pitaka.db`) managed via `sqflite`. The database runs at schema version 1 with foreign key constraints enabled, Write-Ahead Logging (`WAL`) mode, and synchronous mode set to `NORMAL`.
+Pitaka uses an embedded SQLite database (`pitaka.db`) managed via `sqflite`. The database runs at schema version 4 with foreign key constraints enabled, Write-Ahead Logging (`WAL`) mode, and synchronous mode set to `NORMAL`.
 
 ---
 
@@ -37,13 +37,27 @@ CREATE TABLE institutions (
 );
 ```
 
-### 2. `accounts`
+### 2. `account_groups`
+User-defined groups used to organize accounts. The default group is assigned to new accounts when the user does not choose one.
+
+```sql
+CREATE TABLE account_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1))
+);
+```
+
+Fresh databases seed Wallets (default), Bank Accounts, Credit Cards, and Other. Existing accounts are migrated into the matching group based on their legacy account type.
+
+### 3. `accounts`
 Financial accounts (bank, e-wallet, credit, cash).
 
 ```sql
 CREATE TABLE accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
+  group_id INTEGER,
   institution_id TEXT,
   account_type TEXT NOT NULL DEFAULT 'bank',
   type TEXT,
@@ -58,11 +72,12 @@ CREATE TABLE accounts (
   icon_key TEXT,
   is_archived INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (institution_id) REFERENCES institutions (id) ON DELETE SET NULL
+  FOREIGN KEY (institution_id) REFERENCES institutions (id) ON DELETE SET NULL,
+  FOREIGN KEY (group_id) REFERENCES account_groups (id) ON DELETE SET NULL
 );
 ```
 
-### 3. `account_interest_configs`
+### 4. `account_interest_configs`
 Detailed interest rate and payout rules for high-yield accounts.
 
 ```sql
@@ -81,7 +96,7 @@ CREATE TABLE account_interest_configs (
 );
 ```
 
-### 4. `categories`
+### 5. `categories`
 Transaction categories supporting hierarchy and system category flags.
 
 ```sql
@@ -98,7 +113,7 @@ CREATE TABLE categories (
 );
 ```
 
-### 5. `transactions`
+### 6. `transactions`
 Income, expense, transfer, and interest transaction entries.
 
 ```sql
@@ -113,6 +128,7 @@ CREATE TABLE transactions (
   gross_amount REAL,
   tax_amount REAL,
   note TEXT,
+  transfer_group_id TEXT,
   transaction_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE,
@@ -121,7 +137,7 @@ CREATE TABLE transactions (
 );
 ```
 
-### 6. `interest_ledger`
+### 7. `interest_ledger`
 Daily accrued interest log entries prior to payout posting.
 
 ```sql
@@ -138,7 +154,7 @@ CREATE TABLE interest_ledger (
 );
 ```
 
-### 7. `budgets` & `daily_limits`
+### 8. `budgets` & `daily_limits`
 Category spending budgets and global daily spending limits.
 
 ```sql
@@ -158,7 +174,7 @@ CREATE TABLE daily_limits (
 );
 ```
 
-### 8. `daily_account_snapshots`
+### 9. `daily_account_snapshots`
 Cached ending balance per account per day.
 
 ```sql

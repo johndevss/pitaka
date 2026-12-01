@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/account/controllers/account_group_providers.dart';
+import 'package:pitaka/features/account/models/account.dart';
 import 'package:pitaka/features/transaction/controllers/transaction_providers.dart';
 import 'package:pitaka/core/providers/update_provider.dart';
 import 'package:pitaka/features/transaction/models/transaction_model.dart';
@@ -19,6 +21,7 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final accountsAsync = ref.watch(accountsProvider);
+    final groupsAsync = ref.watch(accountGroupsProvider);
     final equityAsync = ref.watch(totalEquityByCurrencyProvider);
     final transactionsAsync = ref.watch(allTransactionsProvider);
 
@@ -162,27 +165,90 @@ class DashboardScreen extends ConsumerWidget {
                       ),
                     );
                   }
-                  // Sorts accounts with balance from highest to lowest
-                  final sortedAccounts = [...accounts]
-                    ..sort((a, b) => b.balance.compareTo(a.balance));
-
-                  return SizedBox(
-                    height: 190,
-                    child: ListView.separated(
-                      physics: const BouncingScrollPhysics(),
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      itemCount: sortedAccounts.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 12),
-                      itemBuilder: (context, index) {
-                        return SizedBox(
-                          width: 160,
-                          child: AccountCard(
-                            account: sortedAccounts[index],
-                            heroTagPrefix: 'dashboard',
-                          ),
+                  return groupsAsync.when(
+                    data: (groups) {
+                      if (groups.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 20),
+                          child: Text('No account groups available.'),
                         );
-                      },
+                      }
+                      final groupedAccounts = {
+                        for (final group in groups) group.id!: <Account>[],
+                      };
+                      final fallbackGroup = groups.firstWhere(
+                        (group) => group.name.toLowerCase() == 'other',
+                        orElse: () => groups.first,
+                      );
+                      for (final account in accounts) {
+                        final target =
+                            groupedAccounts[account.groupId] ??
+                            groupedAccounts[fallbackGroup.id]!;
+                        target.add(account);
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final group in groups)
+                            if (groupedAccounts[group.id]!.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  0,
+                                  20,
+                                  8,
+                                ),
+                                child: Text(
+                                  group.name,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                height: 190,
+                                child: Builder(
+                                  builder: (context) {
+                                    final sortedAccounts =
+                                        [...groupedAccounts[group.id]!]..sort(
+                                          (a, b) =>
+                                              b.balance.compareTo(a.balance),
+                                        );
+                                    return ListView.separated(
+                                      physics: const BouncingScrollPhysics(),
+                                      scrollDirection: Axis.horizontal,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                      ),
+                                      itemCount: sortedAccounts.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(width: 12),
+                                      itemBuilder: (context, index) => SizedBox(
+                                        width: 160,
+                                        child: AccountCard(
+                                          account: sortedAccounts[index],
+                                          heroTagPrefix: 'dashboard',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                        ],
+                      );
+                    },
+                    loading: () => const SizedBox(
+                      height: 190,
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                    error: (error, _) => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Text('Error loading groups: $error'),
                     ),
                   );
                 },

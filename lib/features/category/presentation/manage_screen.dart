@@ -8,6 +8,8 @@ import 'package:pitaka/features/category/controllers/category_providers.dart';
 import 'package:pitaka/features/category/models/category.dart';
 import 'package:pitaka/features/category/presentation/categories_screen.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/account/controllers/account_group_providers.dart';
+import 'package:pitaka/features/account/presentation/account_groups_screen.dart';
 import 'package:pitaka/features/dashboard/controllers/daily_limit_providers.dart';
 import 'package:pitaka/features/transaction/controllers/transaction_providers.dart';
 import 'package:pitaka/core/utils/page_transitions.dart';
@@ -57,6 +59,17 @@ class ManageScreen extends ConsumerWidget {
                 Navigator.of(
                   context,
                 ).push(SmoothSlideRoute(page: const CategoriesScreen()));
+              },
+            ),
+            const SizedBox(height: 10),
+            _ManageListItem(
+              icon: Icons.folder_open_outlined,
+              title: 'Account Groups',
+              subtitle: 'Create and organize account groups',
+              onTap: () {
+                Navigator.of(
+                  context,
+                ).push(SmoothSlideRoute(page: const AccountGroupsScreen()));
               },
             ),
             const SizedBox(height: 10),
@@ -181,6 +194,8 @@ Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
     if (!context.mounted || !restored) return;
 
     ref.invalidate(accountsProvider);
+    ref.invalidate(accountGroupsProvider);
+    ref.invalidate(defaultAccountGroupIdProvider);
     ref.invalidate(accountBalanceProvider);
     ref.invalidate(totalEquityByCurrencyProvider);
     ref.invalidate(categoriesProvider);

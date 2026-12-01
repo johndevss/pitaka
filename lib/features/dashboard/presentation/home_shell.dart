@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pitaka/core/services/apk_update_service.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/account/controllers/account_group_providers.dart';
 import 'package:pitaka/features/account/models/institution.dart';
 import 'package:pitaka/features/category/controllers/category_providers.dart';
 import 'package:pitaka/features/category/models/category.dart';
@@ -156,6 +157,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     ref.read(categoriesByTypeProvider(CategoryType.expense));
     ref.read(categoriesByTypeProvider(CategoryType.income));
     ref.read(accountsProvider);
+    ref.read(accountGroupsProvider);
   }
 
   static const List<Widget> _screens = [

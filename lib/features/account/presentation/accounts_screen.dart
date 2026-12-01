@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/account/controllers/account_group_providers.dart';
 import 'package:pitaka/features/account/models/account.dart';
 import 'package:pitaka/core/utils/currency_formatter.dart';
 import 'package:pitaka/features/account/presentation/widgets/account_card.dart';
@@ -14,6 +15,7 @@ class AccountsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final accountsAsync = ref.watch(accountsProvider);
+    final groupsAsync = ref.watch(accountGroupsProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -56,43 +58,58 @@ class AccountsScreen extends ConsumerWidget {
             );
           }
 
-          // Filter the accounts by type
-          final eWallets = accounts
-              .where((a) => a.type == 'e-wallet' || a.type == 'cash')
-              .toList();
-          final banks = accounts.where((a) => a.type == 'bank').toList();
-          final creditCards = accounts
-              .where((a) => a.type == 'credit')
-              .toList();
+          return groupsAsync.when(
+            data: (groups) {
+              if (groups.isEmpty) {
+                return const Center(
+                  child: Text('No account groups available.'),
+                );
+              }
+              final groupedAccounts = {
+                for (final group in groups) group.id!: <Account>[],
+              };
+              final fallbackGroup = groups.firstWhere(
+                (group) => group.name.toLowerCase() == 'other',
+                orElse: () => groups.first,
+              );
+              for (final account in accounts) {
+                final groupId = account.groupId;
+                (groupedAccounts[groupId] ?? groupedAccounts[fallbackGroup.id]!)
+                    .add(account);
+              }
 
-          // Build the scrollable list with our new _CategoryHeader
-          return ListView(
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-            children: [
-              if (eWallets.isNotEmpty) ...[
-                _CategoryHeader(title: 'Wallets', accounts: eWallets),
-                const SizedBox(height: 12),
-                _buildAccountGrid(eWallets),
-                const SizedBox(height: 24),
-              ],
-
-              if (banks.isNotEmpty) ...[
-                _CategoryHeader(title: 'Bank Accounts', accounts: banks),
-                const SizedBox(height: 12),
-                _buildAccountGrid(banks),
-                const SizedBox(height: 24),
-              ],
-
-              if (creditCards.isNotEmpty) ...[
-                _CategoryHeader(title: 'Credit Cards', accounts: creditCards),
-                const SizedBox(height: 12),
-                _buildAccountGrid(creditCards),
-                const SizedBox(height: 24),
-              ],
-            ],
+              return ListView(
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+                children: [
+                  for (final group in groups) ...[
+                    _CategoryHeader(
+                      title: group.name,
+                      accounts: groupedAccounts[group.id]!,
+                    ),
+                    const SizedBox(height: 12),
+                    if (groupedAccounts[group.id]!.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          'No accounts in this group yet.',
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    else
+                      _buildAccountGrid(groupedAccounts[group.id]!),
+                    const SizedBox(height: 24),
+                  ],
+                ],
+              );
+            },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, _) =>
+                Center(child: Text('Error loading groups: $error')),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),

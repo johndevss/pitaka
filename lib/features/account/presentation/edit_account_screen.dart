@@ -4,6 +4,7 @@ import 'package:pitaka/features/account/models/account.dart';
 import 'package:pitaka/features/account/models/account_interest_config.dart';
 import 'package:pitaka/features/account/data/institutions.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/account/controllers/account_group_providers.dart';
 import 'package:pitaka/features/transaction/controllers/transaction_providers.dart';
 import 'package:pitaka/features/transaction/presentation/expense_screen.dart';
 import 'package:pitaka/core/utils/currency_formatter.dart';
@@ -34,6 +35,7 @@ class _AccountDetailsScreenState extends ConsumerState<AccountDetailsScreen> {
 
   late bool _hasInterest;
   late String _selectedInterestType;
+  int? _selectedGroupId;
 
   @override
   void initState() {
@@ -41,6 +43,7 @@ class _AccountDetailsScreenState extends ConsumerState<AccountDetailsScreen> {
 
     // Pre-fill edit form controllers
     _currentAccount = widget.account;
+    _selectedGroupId = widget.account.groupId;
     _nameController = TextEditingController(text: widget.account.name ?? '');
     _hasInterest =
         widget.account.interestRate != null && widget.account.interestRate! > 0;
@@ -71,6 +74,7 @@ class _AccountDetailsScreenState extends ConsumerState<AccountDetailsScreen> {
     final accountType = widget.account.type;
     final updatedAccount = _currentAccount.copyWith(
       name: _nameController.text.trim(),
+      groupId: _selectedGroupId,
     );
 
     if ((accountType == 'bank' || accountType == 'e-wallet') && _hasInterest) {
@@ -177,6 +181,7 @@ class _AccountDetailsScreenState extends ConsumerState<AccountDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final balanceAsync = ref.watch(accountBalanceProvider(_currentAccount.id!));
+    final groupsAsync = ref.watch(accountGroupsProvider);
     final transactionsAsync = ref.watch(
       transactionsByAccountProvider(_currentAccount.id!),
     );
@@ -414,6 +419,40 @@ class _AccountDetailsScreenState extends ConsumerState<AccountDetailsScreen> {
                         hintText: 'e.g. Savings, My Wallet',
                         border: OutlineInputBorder(),
                       ),
+                    ),
+                    const SizedBox(height: 16),
+                    groupsAsync.when(
+                      data: (groups) {
+                        if (groups.isEmpty) return const SizedBox.shrink();
+                        final fallbackGroup = groups.firstWhere(
+                          (group) => group.isDefault,
+                          orElse: () => groups.first,
+                        );
+                        return DropdownButtonFormField<int>(
+                          initialValue: _selectedGroupId ?? fallbackGroup.id,
+                          decoration: const InputDecoration(
+                            labelText: 'Account group',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: groups
+                              .map(
+                                (group) => DropdownMenuItem<int>(
+                                  value: group.id,
+                                  child: Text(
+                                    group.isDefault
+                                        ? '${group.name} (default)'
+                                        : group.name,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (groupId) =>
+                              setState(() => _selectedGroupId = groupId),
+                        );
+                      },
+                      loading: () => const LinearProgressIndicator(),
+                      error: (error, _) =>
+                          Text('Could not load groups: $error'),
                     ),
                     if (isInterestEligible) ...[
                       const SizedBox(height: 16),

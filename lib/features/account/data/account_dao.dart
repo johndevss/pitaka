@@ -9,11 +9,14 @@ class AccountDao {
   // CREATE — inserts a new account, returns generated id
   Future<int> insertAccount(Account account) async {
     final db = await DatabaseHelper.initDb();
-    return await db.insert(
-      'accounts',
-      account.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    return db.transaction((txn) async {
+      final values = await _accountValuesWithFallbackGroup(txn, account);
+      return txn.insert(
+        'accounts',
+        values,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
   }
 
   // CREATE WITH CONFIG — atomic transaction for account and interest config
@@ -23,9 +26,10 @@ class AccountDao {
   ) async {
     final db = await DatabaseHelper.initDb();
     return await db.transaction((txn) async {
+      final values = await _accountValuesWithFallbackGroup(txn, account);
       final accountId = await txn.insert(
         'accounts',
-        account.toMap(),
+        values,
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
 
@@ -109,12 +113,15 @@ class AccountDao {
   // UPDATE — updates an existing account
   Future<int> updateAccount(Account account) async {
     final db = await DatabaseHelper.initDb();
-    return await db.update(
-      'accounts',
-      account.toMap(),
-      where: 'id = ?',
-      whereArgs: [account.id],
-    );
+    return db.transaction((txn) async {
+      final values = await _accountValuesWithFallbackGroup(txn, account);
+      return txn.update(
+        'accounts',
+        values,
+        where: 'id = ?',
+        whereArgs: [account.id],
+      );
+    });
   }
 
   /// Updates an account and its interest configuration atomically.
@@ -124,9 +131,10 @@ class AccountDao {
   ) async {
     final db = await DatabaseHelper.initDb();
     await db.transaction((txn) async {
+      final values = await _accountValuesWithFallbackGroup(txn, account);
       await txn.update(
         'accounts',
-        account.toMap(),
+        values,
         where: 'id = ?',
         whereArgs: [account.id],
       );
@@ -146,6 +154,39 @@ class AccountDao {
         );
       }
     });
+  }
+
+  Future<Map<String, dynamic>> _accountValuesWithFallbackGroup(
+    DatabaseExecutor executor,
+    Account account,
+  ) async {
+    final values = account.toMap();
+    if (account.groupId != null) return values;
+
+    final defaultGroup = await executor.query(
+      'account_groups',
+      columns: ['id'],
+      where: 'is_default = 1',
+      limit: 1,
+    );
+    final fallback = defaultGroup.isNotEmpty
+        ? defaultGroup.first['id']
+        : await _firstGroupId(executor);
+    if (fallback == null) {
+      throw StateError('No account groups are available.');
+    }
+    values['group_id'] = (fallback as num).toInt();
+    return values;
+  }
+
+  Future<Object?> _firstGroupId(DatabaseExecutor executor) async {
+    final groups = await executor.query(
+      'account_groups',
+      columns: ['id'],
+      orderBy: 'id ASC',
+      limit: 1,
+    );
+    return groups.isEmpty ? null : groups.first['id'];
   }
 
   // DELETE

@@ -8,7 +8,7 @@ import 'package:pitaka/features/account/models/institution.dart';
 
 class DatabaseHelper {
   static const _dbName = 'pitaka.db';
-  static const schemaVersion = 3;
+  static const schemaVersion = 4;
   static const _dbVersion = schemaVersion;
 
   static Database? _database;
@@ -224,6 +224,47 @@ class DatabaseHelper {
         );
       });
     }
+
+    if (oldVersion < 4 && newVersion >= 4) {
+      await db.transaction((txn) async {
+        await txn.execute('''
+          CREATE TABLE account_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1))
+          )
+        ''');
+        await _seedAccountGroups(txn);
+        await txn.execute(
+          'ALTER TABLE accounts ADD COLUMN group_id INTEGER '
+          'REFERENCES account_groups (id) ON DELETE SET NULL',
+        );
+        await txn.rawUpdate('''
+          UPDATE accounts
+          SET group_id = CASE LOWER(
+            TRIM(COALESCE(NULLIF(TRIM(account_type), ''), type, ''))
+          )
+            WHEN 'e-wallet' THEN (SELECT id FROM account_groups WHERE name = 'Wallets')
+            WHEN 'cash' THEN (SELECT id FROM account_groups WHERE name = 'Wallets')
+            WHEN 'bank' THEN (SELECT id FROM account_groups WHERE name = 'Bank Accounts')
+            WHEN 'credit' THEN (SELECT id FROM account_groups WHERE name = 'Credit Cards')
+            ELSE (SELECT id FROM account_groups WHERE name = 'Other')
+          END
+        ''');
+      });
+    }
+  }
+
+  static Future<void> _seedAccountGroups(DatabaseExecutor db) async {
+    const groups = [
+      {'name': 'Wallets', 'is_default': 1},
+      {'name': 'Bank Accounts', 'is_default': 0},
+      {'name': 'Credit Cards', 'is_default': 0},
+      {'name': 'Other', 'is_default': 0},
+    ];
+    for (final group in groups) {
+      await db.insert('account_groups', group);
+    }
   }
 
   static Future<void> onCreate(Database db, int version) async {
@@ -239,11 +280,22 @@ class DatabaseHelper {
       )
     ''');
 
-    // 2. ACCOUNTS
+    // 2. ACCOUNT GROUPS
+    await db.execute('''
+      CREATE TABLE account_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1))
+      )
+    ''');
+    await _seedAccountGroups(db);
+
+    // 3. ACCOUNTS
     await db.execute('''
       CREATE TABLE accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
+        group_id INTEGER,
         institution_id TEXT,
         account_type TEXT NOT NULL DEFAULT 'bank',
         type TEXT,
@@ -258,7 +310,8 @@ class DatabaseHelper {
         icon_key TEXT,
         is_archived INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (institution_id) REFERENCES institutions (id) ON DELETE SET NULL
+        FOREIGN KEY (institution_id) REFERENCES institutions (id) ON DELETE SET NULL,
+        FOREIGN KEY (group_id) REFERENCES account_groups (id) ON DELETE SET NULL
       )
     ''');
 
