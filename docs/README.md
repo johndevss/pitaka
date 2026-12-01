@@ -13,6 +13,7 @@ Welcome to the **Pitaka** project documentation. This documentation is organized
 | **[Database & Schema](database-schema.md)** | Embedded SQLite setup, WAL mode, table DDLs, indexes, database triggers, and pre-aggregated analytics views. |
 | **[Design Decisions](design-decisions.md)** | Architectural rationale for computed balances, automated interest calculation engine, inter-account transfers, multi-currency isolation, and updater system. |
 | **[Testing](testing.md)** | Automated test suite structure, unit/DAO/controller/widget test coverage, database test isolation, and commands. |
+| **[Android Release Signing](android-release-signing.md)** | Persistent release signing, required GitHub Actions secrets, and encrypted backup migration guidance. |
 | **[Status & Roadmap](status-and-roadmap.md)** | Current feature completion checklist, planned roadmap, and project non-goals. |
 
 ---

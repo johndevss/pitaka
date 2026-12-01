@@ -35,6 +35,15 @@ class DashboardScreen extends ConsumerWidget {
           builder: (_) => UpdateDialog(updateInfo: updateInfo),
         );
       }
+      if (next.hasError && previous?.hasError != true && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not check for updates. Check your connection.',
+            ),
+          ),
+        );
+      }
     });
 
     return Scaffold(
@@ -72,8 +81,13 @@ class DashboardScreen extends ConsumerWidget {
                               updateServiceProvider,
                             );
 
-                            final updateInfo = await updateService
-                                .checkForUpdate();
+                            Map<String, dynamic>? updateInfo;
+                            Object? checkError;
+                            try {
+                              updateInfo = await updateService.checkForUpdate();
+                            } catch (error) {
+                              checkError = error;
+                            }
 
                             if (!context.mounted) return;
 
@@ -82,12 +96,16 @@ class DashboardScreen extends ConsumerWidget {
                                 context: context,
                                 barrierDismissible: false,
                                 builder: (_) =>
-                                    UpdateDialog(updateInfo: updateInfo),
+                                    UpdateDialog(updateInfo: updateInfo!),
                               );
                             } else {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Your app is up to date!'),
+                                SnackBar(
+                                  content: Text(
+                                    checkError == null
+                                        ? 'Your app is up to date!'
+                                        : 'Could not check for updates. Check your connection.',
+                                  ),
                                   duration: Duration(seconds: 2),
                                 ),
                               );

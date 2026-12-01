@@ -74,6 +74,8 @@ void main() {
             {
               'name': 'app-release.apk',
               'browser_download_url': 'https://example.com/app-release.apk',
+              'digest':
+                  'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
             },
           ],
         };
@@ -91,6 +93,10 @@ void main() {
         expect(result, isNotNull);
         expect(result!['latest_version'], '9.9.9');
         expect(result['download_url'], 'https://example.com/app-release.apk');
+        expect(
+          result['asset_digest'],
+          'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        );
       },
     );
 
@@ -114,15 +120,13 @@ void main() {
       expect(result, isNull);
     });
 
-    test('returns null when the request fails', () async {
+    test('rethrows request failures so the UI can report them', () async {
       // Simulate no internet / GitHub down.
       when(
         () => mockDio.get(any()),
       ).thenThrow(DioException(requestOptions: RequestOptions(path: '')));
 
-      final result = await service.checkForUpdate();
-
-      expect(result, isNull);
+      await expectLater(service.checkForUpdate(), throwsA(isA<DioException>()));
     });
   });
 }

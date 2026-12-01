@@ -116,14 +116,15 @@ class GitHubUpdateService {
           return {
             'latest_version': latestVersion,
             'download_url': apkAsset['browser_download_url']?.toString() ?? '',
+            'asset_digest': apkAsset['digest']?.toString() ?? '',
             'release_notes':
                 data['body']?.toString() ?? 'Minor bug fixes and improvements.',
           };
         }
       }
     } catch (e) {
-      // If there's no internet or GitHub is down, just fail silently.
       log('Update check failed: $e');
+      rethrow;
     }
     return null;
   }

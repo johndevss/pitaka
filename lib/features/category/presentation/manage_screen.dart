@@ -3,8 +3,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pitaka/core/services/encrypted_backup_service.dart';
 import 'package:pitaka/features/category/controllers/category_providers.dart';
+import 'package:pitaka/features/category/models/category.dart';
 import 'package:pitaka/features/category/presentation/categories_screen.dart';
+import 'package:pitaka/features/account/controllers/account_providers.dart';
+import 'package:pitaka/features/dashboard/controllers/daily_limit_providers.dart';
+import 'package:pitaka/features/transaction/controllers/transaction_providers.dart';
 import 'package:pitaka/core/utils/page_transitions.dart';
 
 class ManageScreen extends ConsumerWidget {
@@ -98,29 +103,21 @@ class ManageScreen extends ConsumerWidget {
                 Expanded(
                   child: _ManageListItem(
                     icon: Icons.download_outlined,
-                    title: 'Export',
+                    title: 'Backup',
+                    subtitle: 'Encrypted export',
                     onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Coming Soon!'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
+                      _exportBackup(context);
                     },
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: _ManageListItem(
-                    icon: Icons.settings_outlined,
-                    title: 'Settings',
+                    icon: Icons.restore_outlined,
+                    title: 'Restore',
+                    subtitle: 'Import backup',
                     onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Coming Soon!'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
+                      _restoreBackup(context, ref);
                     },
                   ),
                 ),
@@ -130,6 +127,150 @@ class ManageScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+Future<void> _exportBackup(BuildContext context) async {
+  final passphrase = await _requestBackupPassphrase(context, confirm: true);
+  if (passphrase == null || !context.mounted) return;
+
+  try {
+    await EncryptedBackupService().shareEncryptedBackup(passphrase);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Encrypted backup is ready to save.')),
+    );
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Backup export failed: $error')));
+  }
+}
+
+Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Replace local data?'),
+      content: const Text(
+        'Restoring replaces the accounts, categories, and transactions on this device. '
+        'Export a backup of the current data first if you may need it.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Continue'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+
+  final passphrase = await _requestBackupPassphrase(context);
+  if (passphrase == null || !context.mounted) return;
+
+  try {
+    final restored = await EncryptedBackupService().restoreFromPicker(
+      passphrase,
+    );
+    if (!context.mounted || !restored) return;
+
+    ref.invalidate(accountsProvider);
+    ref.invalidate(accountBalanceProvider);
+    ref.invalidate(totalEquityByCurrencyProvider);
+    ref.invalidate(categoriesProvider);
+    ref.invalidate(categoriesByTypeProvider(CategoryType.expense));
+    ref.invalidate(categoriesByTypeProvider(CategoryType.income));
+    ref.invalidate(allTransactionsProvider);
+    ref.invalidate(todayTransactionsProvider);
+    ref.invalidate(currentDailyLimitProvider);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Backup restored. Your local data has been replaced.'),
+      ),
+    );
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Backup restore failed: $error')));
+  }
+}
+
+Future<String?> _requestBackupPassphrase(
+  BuildContext context, {
+  bool confirm = false,
+}) async {
+  final passphraseController = TextEditingController();
+  final confirmationController = TextEditingController();
+  try {
+    return await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          final passphrase = passphraseController.text;
+          final confirmation = confirmationController.text;
+          final passphraseIsValid = passphrase.trim().length >= 12;
+          final confirmationMatches = !confirm || passphrase == confirmation;
+
+          return AlertDialog(
+            title: Text(
+              confirm ? 'Create backup passphrase' : 'Backup passphrase',
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: passphraseController,
+                  obscureText: true,
+                  autofocus: true,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Passphrase',
+                    helperText: 'Use at least 12 characters. Keep it safe.',
+                  ),
+                ),
+                if (confirm) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: confirmationController,
+                    obscureText: true,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Confirm passphrase',
+                      errorText: confirmation.isNotEmpty && !confirmationMatches
+                          ? 'Passphrases do not match.'
+                          : null,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: passphraseIsValid && confirmationMatches
+                    ? () => Navigator.pop(dialogContext, passphrase)
+                    : null,
+                child: Text(confirm ? 'Create backup' : 'Continue'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  } finally {
+    passphraseController.dispose();
+    confirmationController.dispose();
   }
 }
 

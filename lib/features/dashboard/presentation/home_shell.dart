@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:pitaka/core/services/apk_update_service.dart';
 import 'package:pitaka/features/account/controllers/account_providers.dart';
 import 'package:pitaka/features/account/models/institution.dart';
 import 'package:pitaka/features/category/controllers/category_providers.dart';
@@ -21,7 +23,8 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell>
+    with WidgetsBindingObserver {
   NavTab _selectedTab = NavTab.home;
   bool _isMenuOpen = false; // Tracks if the floating menu is currently open
   final ValueNotifier<bool> _isNavBarVisible = ValueNotifier<bool>(true);
@@ -32,7 +35,55 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPendingUpdate());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkPendingUpdate();
+  }
+
+  Future<void> _checkPendingUpdate() async {
+    final expectedVersion = await ApkUpdateService.takePendingVersion();
+    if (expectedVersion == null || !mounted) return;
+
+    final installedVersion = (await PackageInfo.fromPlatform()).version;
+    if (!mounted) return;
+    final installed = installedVersion
+        .split('.')
+        .map((part) => int.tryParse(part) ?? 0)
+        .toList();
+    final expected = expectedVersion
+        .split('.')
+        .map((part) => int.tryParse(part) ?? 0)
+        .toList();
+    var comparison = 0;
+    for (var index = 0; index < 3; index++) {
+      final installedPart = index < installed.length ? installed[index] : 0;
+      final expectedPart = index < expected.length ? expected[index] : 0;
+      if (installedPart != expectedPart) {
+        comparison = installedPart.compareTo(expectedPart);
+        break;
+      }
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          comparison >= 0
+              ? 'Pitaka updated to v$installedVersion.'
+              : 'The update was not installed. You can try again from Home.',
+        ),
+      ),
+    );
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     _isNavBarVisible.dispose();
     super.dispose();

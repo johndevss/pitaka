@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pitaka/core/providers/update_provider.dart';
 import 'package:pitaka/core/theme/app_theme.dart';
 
@@ -16,16 +17,33 @@ class UpdateDialog extends ConsumerStatefulWidget {
   ConsumerState<UpdateDialog> createState() => _UpdateDialogState();
 }
 
-class _UpdateDialogState extends ConsumerState<UpdateDialog> {
+class _UpdateDialogState extends ConsumerState<UpdateDialog>
+    with WidgetsBindingObserver {
   bool _isDownloading = false;
+  bool _isInstalling = false;
   double _progress = 0.0;
   String? _error;
+  String? _installerStatus;
   CancelToken? _cancelToken;
   final ScrollController _scrollController = ScrollController();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isInstalling) {
+      _checkInstalledVersion();
+    }
+  }
+
+  @override
   void dispose() {
-    _cancelToken?.cancel('Dialog closed');
+    WidgetsBinding.instance.removeObserver(this);
+    if (_isDownloading) _cancelToken?.cancel('Update dialog closed');
     _scrollController.dispose();
     super.dispose();
   }
@@ -43,6 +61,8 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     try {
       await apkService.downloadAndInstall(
         downloadUrl: widget.updateInfo['download_url'] as String,
+        version: widget.updateInfo['latest_version'] as String,
+        expectedSha256: widget.updateInfo['asset_digest'] as String? ?? '',
         cancelToken: _cancelToken,
         onProgress: (progress) {
           if (mounted) {
@@ -50,15 +70,70 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
           }
         },
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && !(_cancelToken?.isCancelled ?? false)) {
+        setState(() {
+          _isDownloading = false;
+          _isInstalling = true;
+          _installerStatus =
+              'Android’s installer opened. Confirm the update there, then return here.';
+        });
+      }
     } catch (e) {
       if (mounted && !(_cancelToken?.isCancelled ?? false)) {
         setState(() {
           _isDownloading = false;
-          _error = 'Download failed. Check your connection and try again.';
+          _error = e.toString();
         });
       }
     }
+  }
+
+  Future<void> _checkInstalledVersion() async {
+    try {
+      final packageInfo = await PackageInfo.fromPlatform();
+      final installedVersion = packageInfo.buildNumber.isNotEmpty
+          ? '${packageInfo.version}+${packageInfo.buildNumber}'
+          : packageInfo.version;
+      final latestVersion = widget.updateInfo['latest_version'] as String;
+
+      if (_isAtLeastVersion(installedVersion, latestVersion)) {
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).pop();
+        messenger?.showSnackBar(
+          const SnackBar(content: Text('Pitaka was updated successfully.')),
+        );
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _isInstalling = false;
+        _installerStatus =
+            'The installed version has not changed. The installer may have been cancelled.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isInstalling = false;
+        _installerStatus = 'Could not verify the installed version: $error';
+      });
+    }
+  }
+
+  bool _isAtLeastVersion(String current, String target) {
+    final currentParts = current.split('+').first.split('.');
+    final targetParts = target.split('+').first.split('.');
+    for (var index = 0; index < 3; index++) {
+      final currentPart = index < currentParts.length
+          ? int.tryParse(currentParts[index]) ?? 0
+          : 0;
+      final targetPart = index < targetParts.length
+          ? int.tryParse(targetParts[index]) ?? 0
+          : 0;
+      if (currentPart != targetPart) return currentPart > targetPart;
+    }
+    return true;
   }
 
   void _cancelDownload() {
@@ -149,6 +224,8 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
                           Text(
                             _isDownloading
                                 ? 'Downloading the latest APK...'
+                                : _isInstalling
+                                ? 'Waiting for Android installer'
                                 : 'A new version of Pitaka is available.',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: AppTheme.textSecondary,
@@ -206,6 +283,28 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
                             valueColor: AlwaysStoppedAnimation<Color>(
                               colorScheme.primary,
                             ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else if (_isInstalling) ...[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppTheme.backgroundGreenish,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.open_in_new, color: colorScheme.primary),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _installerStatus ??
+                                'Complete the installation in Android, then return here.',
+                            style: theme.textTheme.bodyMedium,
                           ),
                         ),
                       ],
@@ -323,6 +422,13 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
                           TextButton(
                             onPressed: _cancelDownload,
                             child: const Text('Cancel'),
+                          ),
+                        ]
+                      : _isInstalling
+                      ? [
+                          TextButton(
+                            onPressed: _checkInstalledVersion,
+                            child: const Text('Check status'),
                           ),
                         ]
                       : [

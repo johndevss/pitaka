@@ -66,9 +66,58 @@ jobs:
         if: steps.release.outputs.should_release == 'true'
         run: flutter test
 
+      - name: Configure persistent Android release signing
+        if: steps.release.outputs.should_release == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_SIGNING_CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing required GitHub Actions secret: ${name}" >&2
+              exit 1
+            fi
+          done
+
+          keystore_path="$GITHUB_WORKSPACE/android/app/release-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          chmod 600 "$keystore_path"
+          {
+            echo "ANDROID_KEYSTORE_PATH=$keystore_path"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Building release APK
         if: steps.release.outputs.should_release == 'true'
         run: flutter build apk --release
+
+      - name: Verify APK signing certificate
+        if: steps.release.outputs.should_release == 'true'
+        env:
+          ANDROID_SIGNING_CERT_SHA256: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          apksigner_path=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          if [[ -z "$apksigner_path" ]]; then
+            echo "Android apksigner was not found on the runner." >&2
+            exit 1
+          fi
+          actual=$("$apksigner_path" verify --print-certs "$apk" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
+            | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          expected=$(printf '%s' "$ANDROID_SIGNING_CERT_SHA256" \
+            | tr -d ':' | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          if [[ -z "$actual" || "$actual" != "$expected" ]]; then
+            echo "APK signing certificate fingerprint does not match the configured release key." >&2
+            exit 1
+          fi
 
       - name: Creating GitHub Release
         if: steps.release.outputs.should_release == 'true'
@@ -78,3 +127,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: build/app/outputs/flutter-apk/app-release.apk
           generate_release_notes: true
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f android/app/release-keystore.jks

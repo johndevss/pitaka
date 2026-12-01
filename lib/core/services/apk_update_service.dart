@@ -1,47 +1,59 @@
 import 'dart:developer';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class ApkUpdateService {
-  final Dio _dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(minutes: 2),
-    ),
-  );
+  final Dio _dio;
 
-  /// Downloads the APK from [downloadUrl], reporting progress via [onProgress].
-  /// Supports optional cancellation via [cancelToken].
+  ApkUpdateService({Dio? dio})
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(minutes: 2),
+            ),
+          );
+
+  /// Downloads, verifies, and hands the APK to Android's user-confirmed installer.
   Future<void> downloadAndInstall({
     required String downloadUrl,
+    required String version,
+    required String expectedSha256,
     required void Function(double progress) onProgress,
     CancelToken? cancelToken,
   }) async {
-    final dir = await getTemporaryDirectory();
-    final savePath = '${dir.path}/update.apk';
-    final apkFile = File(savePath);
+    final uri = Uri.tryParse(downloadUrl);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'github.com') {
+      throw const FormatException('The update download URL is not trusted.');
+    }
+
+    final directory = await getApplicationSupportDirectory();
+    final updatesDirectory = Directory(p.join(directory.path, 'updates'));
+    await updatesDirectory.create(recursive: true);
+    final safeVersion = version.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final apkFile = File(
+      p.join(updatesDirectory.path, 'update-$safeVersion.apk'),
+    );
 
     try {
-      // Clean up previous downloaded APK if present
-      if (await apkFile.exists()) {
-        await apkFile.delete();
-      }
+      if (await apkFile.exists()) await apkFile.delete();
 
-      // Download with progress, throttled so we don't spam onProgress
-      int lastReportedPercent = -1;
-
+      var lastReportedPercent = -1;
       await _dio.download(
         downloadUrl,
-        savePath,
+        apkFile.path,
         cancelToken: cancelToken,
         options: Options(persistentConnection: false),
         onReceiveProgress: (received, total) {
-          if (total <= 0) return; // total unknown, skip
+          if (total <= 0) return;
           final percent = ((received / total) * 100).floor();
-
-          // Only fire the callback when the percentage actually changes.
           if (percent != lastReportedPercent) {
             lastReportedPercent = percent;
             onProgress(received / total);
@@ -49,25 +61,62 @@ class ApkUpdateService {
         },
       );
 
-      // Ask Android to open/install the downloaded file.
-      final result = await OpenFilex.open(savePath);
-
-      if (result.type != ResultType.done) {
-        log('Could not open APK installer: ${result.message}');
+      if (!await apkFile.exists() || await apkFile.length() == 0) {
+        throw const FormatException('The downloaded APK is empty.');
       }
-    } catch (e) {
-      // If error occurs, clean up partial download
+      onProgress(1.0);
+      await _verifyDigest(apkFile, expectedSha256);
+
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(_pendingVersionKey, version);
+      final result = await OpenFilex.open(apkFile.path);
+      if (result.type != ResultType.done) {
+        await preferences.remove(_pendingVersionKey);
+        throw StateError(
+          'Android could not open the installer: ${result.message}',
+        );
+      }
+    } catch (error) {
       if (await apkFile.exists()) {
         try {
           await apkFile.delete();
         } catch (_) {}
       }
-      if (e is DioException && CancelToken.isCancel(e)) {
-        log('APK download was cancelled by user.');
+      if (error is DioException && CancelToken.isCancel(error)) {
+        log('APK download was cancelled by the user.');
         return;
       }
-      log('APK download/install failed: $e');
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(_pendingVersionKey);
+      log('APK download/install handoff failed: $error');
       rethrow;
     }
+  }
+
+  Future<void> _verifyDigest(File apkFile, String expectedDigest) async {
+    final expected = expectedDigest.startsWith('sha256:')
+        ? expectedDigest.substring('sha256:'.length)
+        : expectedDigest;
+    if (!RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(expected)) {
+      throw const FormatException(
+        'GitHub did not provide a valid APK checksum.',
+      );
+    }
+
+    final actual = await sha256.bind(apkFile.openRead()).first;
+    if (actual.toString().toLowerCase() != expected.toLowerCase()) {
+      throw const FormatException(
+        'The downloaded APK did not match GitHub’s published checksum.',
+      );
+    }
+  }
+
+  static const String _pendingVersionKey = 'pending_update_version';
+
+  static Future<String?> takePendingVersion() async {
+    final preferences = await SharedPreferences.getInstance();
+    final version = preferences.getString(_pendingVersionKey);
+    if (version != null) await preferences.remove(_pendingVersionKey);
+    return version;
   }
 }

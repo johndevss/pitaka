@@ -1,12 +1,15 @@
 // lib/core/database/database_helper.dart
 
+import 'dart:io';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import 'package:pitaka/features/account/models/institution.dart';
 
 class DatabaseHelper {
   static const _dbName = 'pitaka.db';
-  static const _dbVersion = 3;
+  static const schemaVersion = 3;
+  static const _dbVersion = schemaVersion;
 
   static Database? _database;
 
@@ -18,6 +21,7 @@ class DatabaseHelper {
     if (_database != null) return _database!;
 
     final path = join(await getDatabasesPath(), _dbName);
+    await _recoverInterruptedRestore(path);
 
     _database = await openDatabase(
       path,
@@ -34,6 +38,93 @@ class DatabaseHelper {
     );
 
     return _database!;
+  }
+
+  /// Replaces the live database with a previously validated snapshot.
+  /// The old database is retained until the restored database opens cleanly.
+  static Future<void> replaceDatabaseFromFile(File snapshot) async {
+    final databasePath = join(await getDatabasesPath(), _dbName);
+    final liveDatabase = File(databasePath);
+    final stagedDatabase = File('$databasePath.restore');
+    final previousDatabase = File('$databasePath.previous');
+
+    await _database?.close();
+    _database = null;
+    await _recoverInterruptedRestore(databasePath);
+
+    if (await stagedDatabase.exists()) await stagedDatabase.delete();
+    await snapshot.copy(stagedDatabase.path);
+    await _deleteDatabaseSidecars(databasePath);
+
+    var movedCurrentDatabase = false;
+    var installedSnapshot = false;
+    try {
+      if (await liveDatabase.exists()) {
+        await liveDatabase.rename(previousDatabase.path);
+        movedCurrentDatabase = true;
+      }
+
+      await stagedDatabase.rename(liveDatabase.path);
+      installedSnapshot = true;
+      await initDb();
+
+      if (await previousDatabase.exists()) await previousDatabase.delete();
+      await _deleteDatabaseSidecars(previousDatabase.path);
+    } catch (_) {
+      await _database?.close();
+      _database = null;
+
+      if (installedSnapshot && await liveDatabase.exists()) {
+        await liveDatabase.delete();
+      }
+      await _deleteDatabaseSidecars(databasePath);
+
+      if (movedCurrentDatabase && await previousDatabase.exists()) {
+        await previousDatabase.rename(liveDatabase.path);
+      }
+      if (await liveDatabase.exists()) await initDb();
+      rethrow;
+    } finally {
+      if (await stagedDatabase.exists()) await stagedDatabase.delete();
+    }
+  }
+
+  static Future<void> _deleteDatabaseSidecars(String databasePath) async {
+    for (final suffix in ['-wal', '-shm']) {
+      final sidecar = File('$databasePath$suffix');
+      if (await sidecar.exists()) await sidecar.delete();
+    }
+  }
+
+  static Future<void> _recoverInterruptedRestore(String databasePath) async {
+    final liveDatabase = File(databasePath);
+    final previousDatabase = File('$databasePath.previous');
+    if (!await previousDatabase.exists()) return;
+
+    var liveDatabaseIsValid = false;
+    if (await liveDatabase.exists()) {
+      Database? candidate;
+      try {
+        candidate = await openDatabase(databasePath, readOnly: true);
+        final rows = await candidate.rawQuery('PRAGMA integrity_check');
+        liveDatabaseIsValid =
+            rows.isNotEmpty && rows.first.values.first == 'ok';
+      } catch (_) {
+        liveDatabaseIsValid = false;
+      } finally {
+        await candidate?.close();
+      }
+    }
+
+    if (liveDatabaseIsValid) {
+      await previousDatabase.delete();
+      await _deleteDatabaseSidecars(previousDatabase.path);
+      return;
+    }
+
+    if (await liveDatabase.exists()) await liveDatabase.delete();
+    await _deleteDatabaseSidecars(databasePath);
+    await previousDatabase.rename(liveDatabase.path);
   }
 
   static Future<void> onUpgrade(
